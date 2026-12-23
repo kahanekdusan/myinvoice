@@ -61,7 +61,7 @@ ARG INSTALL_RSVG=1
 COPY --from=mlocati/php-extension-installer:latest /usr/bin/install-php-extensions /usr/local/bin/
 
 RUN install-php-extensions \
-        pdo_mysql gd mbstring intl zip opcache exif bcmath redis \
+        pdo_mysql gd mbstring intl zip opcache exif bcmath redis-6.3.0 \
  && apt-get update \
  && apt-get install -y --no-install-recommends tini cron mariadb-client \
  && if [ "$INSTALL_RSVG" = "1" ]; then \
