@@ -2,6 +2,7 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter, RouterLink } from 'vue-router'
 import { invoicesApi, type Invoice, type InvoicePayload, type InvoiceItem } from '@/api/invoices'
+import { useQuoteClientSearch } from '@/composables/useQuoteClientSearch'
 import { useHotkey } from '@/composables/useHotkey'
 import { useToast } from '@/composables/useToast'
 import { useI18n } from 'vue-i18n'
@@ -48,7 +49,20 @@ const editorTitle = computed(() => (isEdit.value ? 'Úprava cenové nabídky' : 
 const quoteNumberLabel = 'Číslo cenové nabídky'
 const QUOTE_DEFAULT_VALIDITY_DAYS = 30
 
-const clients = ref<Client[]>([])
+const selectedClient = ref<Client | null>(null)
+const { clientResults, clientsLoading, onClientSearch } = useQuoteClientSearch(
+  clientsApi.list, e => toast.error(apiErrorMessage(e, t('common.error'))),
+)
+
+function clientOption(client: Client) {
+  return { value: client.id, label: client.company_name, secondary: client.ic ?? undefined }
+}
+
+function selectClient(id: number | null) {
+  selectedClient.value = clientResults.value.find(client => client.id === id) ?? null
+  form.value.client_id = selectedClient.value?.id ?? null
+  return onClientChange()
+}
 const projects = ref<Project[]>([])
 const vatRates = ref<VatRate[]>([])
 const vatClassifications = ref<VatClassification[]>([])
@@ -69,7 +83,7 @@ const supplierIsVatPayer = computed(() => supplierStore.currentSupplier?.is_vat_
 const showReverseChargeUI = computed(() => {
   if (!supplierIsVatPayer.value) return false
   if (!form.value.client_id) return true
-  const c = clients.value.find(c => c.id === form.value.client_id)
+  const c = selectedClient.value
   return !!c?.reverse_charge
 })
 
@@ -158,7 +172,7 @@ function vatRateLabel(r: VatRate): string {
 
 function blankItem(): InvoiceItem {
   const projectRate = projects.value.find(p => p.id === form.value.project_id)?.hourly_rate
-  const clientRate = clients.value.find(c => c.id === form.value.client_id)?.hourly_rate
+  const clientRate = selectedClient.value?.hourly_rate
   // Project sazba má přednost; client.hourly_rate je fallback pro faktury bez zakázky.
   const rate = (projectRate && projectRate > 0) ? projectRate
     : (clientRate && clientRate > 0) ? clientRate
@@ -221,10 +235,6 @@ onMounted(async () => {
     }
   }
 
-  // Load clients (for dropdown)
-  const cl = await clientsApi.list({ archived: false })
-  clients.value = cl.data
-
   if (isEdit.value && invoiceId.value) {
     const inv = await invoicesApi.get(invoiceId.value)
     editedStatus.value = inv.status
@@ -258,17 +268,19 @@ onMounted(async () => {
       : null
 
     if (inv.client_id) {
+      selectedClient.value = await clientsApi.get(inv.client_id)
       await loadProjects(inv.client_id)
-      await verifyClientVies(inv.client_id)
+      await verifyClientVies()
     }
 
     if (editedStatus.value === 'draft') await loadVarsymbolPreview()
   } else {
     // New quote — pre-select from query
     if (route.query.client_id) {
-      form.value.client_id = Number(route.query.client_id)
+      selectedClient.value = await clientsApi.get(Number(route.query.client_id))
+      form.value.client_id = selectedClient.value.id
       await loadProjects(form.value.client_id)
-      await applyClientDefaults(form.value.client_id)
+      await applyClientDefaults()
     }
     if (route.query.project_id) {
       form.value.project_id = Number(route.query.project_id)
@@ -297,9 +309,7 @@ const clientModalOpen = ref(false)
 const projectModalOpen = ref(false)
 
 async function onClientCreatedInModal(client: Client) {
-  // Vlož na začátek pole (typicky čerstvě přidaný klient bývá vybraný),
-  // setni v editoru a spusť defaults/projects/VIES.
-  clients.value = [client, ...clients.value.filter(c => c.id !== client.id)]
+  selectedClient.value = client
   form.value.client_id = client.id
   clientModalOpen.value = false
   await onClientChange()
@@ -316,8 +326,8 @@ async function onClientChange() {
   form.value.project_id = null
   if (form.value.client_id) {
     await loadProjects(form.value.client_id)
-    await applyClientDefaults(form.value.client_id)
-    await verifyClientVies(form.value.client_id)
+    await applyClientDefaults()
+    await verifyClientVies()
     if (projects.value.length === 1) {
       form.value.project_id = projects.value[0].id
       await applyProjectDefaults(form.value.project_id)
@@ -327,8 +337,8 @@ async function onClientChange() {
   }
 }
 
-async function applyClientDefaults(clientId: number) {
-  const c = clients.value.find(c => c.id === clientId)
+async function applyClientDefaults() {
+  const c = selectedClient.value
   if (!c) return
   form.value.currency_id = c.currency_default_id
   form.value.currency = c.currency_default
@@ -351,8 +361,8 @@ async function applyClientDefaults(clientId: number) {
 // VIES ověření DIČ vybraného klienta (jen pokud má DIČ)
 const viesResult = ref<{ status: 'checking' | 'valid' | 'invalid' | 'no_dic' | 'error'; dic?: string; name?: string; message?: string } | null>(null)
 
-async function verifyClientVies(clientId: number) {
-  const c = clients.value.find(cc => cc.id === clientId)
+async function verifyClientVies() {
+  const c = selectedClient.value
   if (!c) { viesResult.value = null; return }
   const dic = (c.dic || '').trim()
   if (!dic) { viesResult.value = { status: 'no_dic' }; return }
@@ -629,8 +639,12 @@ async function deleteDraft() {
                 <div class="flex-1 min-w-0">
                   <SearchableSelect
                     :model-value="form.client_id"
-                    @update:model-value="(v) => { form.client_id = v; onClientChange() }"
-                    :options="clients.filter(c => c.is_customer !== false).map(c => ({ value: c.id, label: c.company_name, secondary: c.ic ?? undefined }))"
+                    @update:model-value="selectClient"
+                    remote
+                    :loading="clientsLoading"
+                    :options="clientResults.map(clientOption)"
+                    :selected-option="selectedClient ? clientOption(selectedClient) : null"
+                    @search="onClientSearch"
                     :placeholder="t('invoice.select_client')"
                     :clearable="false"
                   />
