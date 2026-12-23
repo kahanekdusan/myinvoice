@@ -57,8 +57,6 @@ jinou passkey, TOTP nebo administrátorským CLI rescue. Podrobnosti jsou v
 Klikni na **Zapomenuté heslo?** pod přihlášením. Zadej e-mail, na který přijde
 odkaz pro nastavení nového hesla (platnost 1 hodina).
 
-![Reset hesla](img/04_reset.webp)
-
 Pokud e-mail nepřišel:
 
 - Zkontroluj spam.

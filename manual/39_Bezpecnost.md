@@ -78,8 +78,6 @@ TOTP = time-based one-time password (RFC 6238).
 
 **Profil → 2FA / TOTP → Aktivovat**.
 
-![Aktivace 2FA](img/16_2fa_setup.webp)
-
 1. Aplikace ukáže **QR kód** + textový **secret key**.
 2. V mobilu otevři **autentikátor** (Google Authenticator, Authy, Microsoft
    Authenticator, 1Password, Bitwarden) → Přidat účet → Sken QR kódu.
